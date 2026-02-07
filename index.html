@@ -91,6 +91,19 @@ function playCustomJumpSound(context) {
   }
 }
 
+var deathAudio = null;
+function playDeathSound() {
+  try {
+    if (!deathAudio) {
+      deathAudio = new Audio('death.mp3');
+      deathAudio.preload = 'auto';
+    }
+    deathAudio.currentTime = 0;
+    var p = deathAudio.play();
+    if (p && p.catch) p.catch(function() {});
+  } catch (e) {}
+}
+
 // Preload jump sounds on page load using a shared AudioContext so the first
 // jump plays without waiting for a user interaction to trigger decoding.
 (function() {
@@ -578,13 +591,16 @@ function playCustomJumpSound(context) {
     // Keys.
     document.addEventListener(Runner.events.KEYDOWN, this);
     document.addEventListener(Runner.events.KEYUP, this);
+    // Tap/click on game area to jump (mobile and desktop).
+    this.outerContainerEl.addEventListener(Runner.events.TOUCHSTART, this, { passive: false });
+    this.outerContainerEl.addEventListener(Runner.events.TOUCHEND, this);
+    this.outerContainerEl.addEventListener(Runner.events.MOUSEDOWN, this);
+    this.outerContainerEl.addEventListener(Runner.events.MOUSEUP, this);
     if (IS_MOBILE) {
-    // Mobile only touch devices.
     this.touchController.addEventListener(Runner.events.TOUCHSTART, this);
     this.touchController.addEventListener(Runner.events.TOUCHEND, this);
     this.containerEl.addEventListener(Runner.events.TOUCHSTART, this);
     } else {
-    // Mouse.
     document.addEventListener(Runner.events.MOUSEDOWN, this);
     document.addEventListener(Runner.events.MOUSEUP, this);
     }
@@ -595,6 +611,10 @@ function playCustomJumpSound(context) {
     stopListening: function() {
     document.removeEventListener(Runner.events.KEYDOWN, this);
     document.removeEventListener(Runner.events.KEYUP, this);
+    this.outerContainerEl.removeEventListener(Runner.events.TOUCHSTART, this);
+    this.outerContainerEl.removeEventListener(Runner.events.TOUCHEND, this);
+    this.outerContainerEl.removeEventListener(Runner.events.MOUSEDOWN, this);
+    this.outerContainerEl.removeEventListener(Runner.events.MOUSEUP, this);
     if (IS_MOBILE) {
     this.touchController.removeEventListener(Runner.events.TOUCHSTART, this);
     this.touchController.removeEventListener(Runner.events.TOUCHEND, this);
@@ -609,9 +629,12 @@ function playCustomJumpSound(context) {
     * @param {Event} e
     */
     onKeyDown: function(e) {
+    var isJumpKey = Runner.keycodes.JUMP[String(e.keyCode)];
+    var isTapOnGame = (e.type == Runner.events.TOUCHSTART || e.type == Runner.events.MOUSEDOWN) &&
+      (e.currentTarget === this.outerContainerEl || this.outerContainerEl.contains(e.target));
+    if (isJumpKey) e.preventDefault();
     if (e.target != this.detailsButton) {
-    if (!this.crashed && (Runner.keycodes.JUMP[String(e.keyCode)] ||
-    e.type == Runner.events.TOUCHSTART)) {
+    if (!this.crashed && (isJumpKey || e.type == Runner.events.TOUCHSTART || isTapOnGame)) {
     if (!this.activated) {
     this.loadSounds();
     this.activated = true;
@@ -619,14 +642,13 @@ function playCustomJumpSound(context) {
     if (!this.tRex.jumping) {
       this.tRex.startJump();
     }
-
+    if (isTapOnGame && e.preventDefault) e.preventDefault();
     }
-    if (this.crashed && e.type == Runner.events.TOUCHSTART &&
-    e.currentTarget == this.containerEl) {
+    if (this.crashed && (e.type == Runner.events.TOUCHSTART || isTapOnGame) &&
+    (e.currentTarget == this.containerEl || e.currentTarget == this.outerContainerEl)) {
     this.restart();
     }
     }
-    // Speed drop, activated only when jump key is not pressed.
     if (Runner.keycodes.DUCK[e.keyCode] && this.tRex.jumping) {
     e.preventDefault();
     this.tRex.setSpeedDrop();
@@ -638,20 +660,23 @@ function playCustomJumpSound(context) {
     */
     onKeyUp: function(e) {
     var keyCode = String(e.keyCode);
+    var isTapOnGame = (e.type == Runner.events.TOUCHEND || e.type == Runner.events.MOUSEUP) &&
+      (e.currentTarget === this.outerContainerEl || this.outerContainerEl.contains(e.target));
     var isjumpKey = Runner.keycodes.JUMP[keyCode] ||
     e.type == Runner.events.TOUCHEND ||
-    e.type == Runner.events.MOUSEDOWN;
+    e.type == Runner.events.MOUSEUP ||
+    isTapOnGame;
+    if (Runner.keycodes.JUMP[keyCode] || Runner.keycodes.RESTART[keyCode]) e.preventDefault();
     if (this.isRunning() && isjumpKey) {
     this.tRex.endJump();
     } else if (Runner.keycodes.DUCK[keyCode]) {
     this.tRex.speedDrop = false;
     } else if (this.crashed) {
-    // Check that enough time has elapsed before allowing jump key to restart.
     var deltaTime = getTimeStamp() - this.time;
     if (Runner.keycodes.RESTART[keyCode] ||
     (e.type == Runner.events.MOUSEUP && e.target == this.canvas) ||
     (deltaTime >= this.config.GAMEOVER_CLEAR_TIME &&
-    Runner.keycodes.JUMP[keyCode])) {
+    (Runner.keycodes.JUMP[keyCode] || isTapOnGame))) {
     this.restart();
     }
     } else if (this.paused && isjumpKey) {
@@ -679,6 +704,7 @@ function playCustomJumpSound(context) {
     */
     gameOver: function() {
     this.playSound(this.soundFx.HIT);
+    playDeathSound();
     vibrate(200);
     this.stop();
     this.crashed = true;
@@ -699,6 +725,7 @@ function playCustomJumpSound(context) {
     }
     // Reset the time clock.
     this.time = getTimeStamp();
+    if (window.submitLeaderboardScore) window.submitLeaderboardScore(this.distanceMeter.getActualDistance(this.distanceRan));
     },
     stop: function() {
     this.activated = false;
@@ -2037,13 +2064,22 @@ playCustomJumpSound(Runner.instance_.audioContext || window.sharedAudioContext);
    found in the LICENSE file. */
 
 a {
-  color: #585858;
+  color: #2563eb;
+  text-decoration: none;
+  transition: color 0.2s ease;
+}
+a:hover {
+  color: #1d4ed8;
 }
 
 body {
-  background-color: #f7f7f7;
-  color: #585858;
+  background: linear-gradient(160deg, #f0f4f8 0%, #e2e8f0 50%, #f1f5f9 100%);
+  color: #334155;
+  font-family: 'Segoe UI', system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
   font-size: 125%;
+  min-height: 100vh;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
 }
 
 body.safe-browsing {
@@ -2052,18 +2088,19 @@ body.safe-browsing {
 }
 
 button {
-  background: rgb(76, 142, 250);
+  background: #2563eb;
   border: 0;
-  border-radius: 2px;
+  border-radius: 8px;
   box-sizing: border-box;
   color: #fff;
   cursor: pointer;
   float: right;
   font-size: .875em;
+  font-weight: 500;
   height: 36px;
   margin: -6px 0 0;
-  padding: 8px 24px;
-  transition: box-shadow 200ms cubic-bezier(0.4, 0, 0.2, 1);
+  padding: 8px 20px;
+  transition: background 0.2s ease, box-shadow 0.2s ease;
 }
 
 [dir='rtl'] button {
@@ -2076,7 +2113,8 @@ button:active {
 }
 
 button:hover {
-  box-shadow: 0 1px 3px rgba(0, 0, 0, .50);
+  background: #1d4ed8;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.35);
 }
 
 .debugging-content {
@@ -2110,10 +2148,11 @@ button:hover {
 
 h1 {
   -webkit-margin-after: 16px;
-  color: #585858;
+  color: #1e293b;
   font-size: 1.6em;
-  font-weight: normal;
+  font-weight: 600;
   line-height: 1.25em;
+  letter-spacing: -0.02em;
 }
 
 h2 {
@@ -2141,9 +2180,10 @@ input[type=checkbox] {
   box-sizing: border-box;
   font-size: 1em;
   line-height: 1.6em;
-  margin: 50px auto 0;
+  margin: 40px auto 0;
   max-width: 600px;
   width: 100%;
+  padding: 0 20px;
 }
 
 #malware-opt-in {
@@ -2579,6 +2619,279 @@ html[subframe] body {
   width: 100%;
 }
 
+.game-card {
+  background: #fff;
+  border-radius: 16px;
+  box-shadow: 0 4px 24px rgba(0,0,0,0.08), 0 1px 3px rgba(0,0,0,0.06);
+  overflow: hidden;
+  margin: 0 auto 24px;
+  max-width: 600px;
+  touch-action: manipulation;
+}
+
+.game-title {
+  font-size: 1.75rem;
+  font-weight: 700;
+  text-align: center;
+  color: #0f172a;
+  margin: 0 0 6px;
+  letter-spacing: -0.03em;
+}
+
+.game-description {
+  text-align: center;
+  color: #64748b;
+  font-size: 0.9rem;
+  line-height: 1.5;
+  margin: 0 0 24px;
+}
+
+.game-description a {
+  color: #2563eb;
+  font-weight: 500;
+}
+
+.game-description kbd {
+  display: inline-block;
+  padding: 2px 8px;
+  font-size: 0.85em;
+  font-family: inherit;
+  background: #f1f5f9;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  box-shadow: 0 1px 0 #e2e8f0;
+}
+
+#runner-mount .runner-container {
+  border-radius: 0 0 16px 16px;
+}
+
+.leaderboard {
+  background: #fff;
+  border-radius: 16px;
+  box-shadow: 0 4px 24px rgba(0,0,0,0.08), 0 1px 3px rgba(0,0,0,0.06);
+  margin: 0 auto 28px;
+  max-width: 600px;
+  padding: 24px;
+  border: 1px solid rgba(0,0,0,0.04);
+}
+
+.leaderboard-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 20px;
+  gap: 12px;
+}
+
+.leaderboard-title {
+  font-size: 1.2rem;
+  font-weight: 600;
+  color: #0f172a;
+  margin: 0;
+  letter-spacing: -0.02em;
+}
+
+
+
+.leaderboard-cols {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr;
+  gap: 20px;
+}
+
+.leaderboard-col {
+  background: #f8fafc;
+  border-radius: 12px;
+  padding: 14px;
+  border: 1px solid #f1f5f9;
+}
+
+.leaderboard-col h3 {
+  font-size: 0.85rem;
+  font-weight: 600;
+  color: #475569;
+  margin: 0 0 12px;
+  padding-bottom: 8px;
+  border-bottom: 1px solid #e2e8f0;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.leaderboard-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  font-size: 0.875rem;
+  color: #334155;
+}
+
+.leaderboard-list li {
+  padding: 6px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border-radius: 6px;
+  padding-left: 6px;
+  padding-right: 4px;
+}
+
+.leaderboard-list li:nth-child(odd) {
+  background: rgba(255,255,255,0.6);
+}
+
+.leaderboard-list li .rank {
+  color: #64748b;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+  min-width: 1.25em;
+}
+
+.leaderboard-list li .name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.leaderboard-list li .score {
+  font-weight: 600;
+  color: #0f172a;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.leaderboard-list li.empty {
+  color: #94a3b8;
+  font-style: italic;
+  background: none;
+}
+
+.leaderboard-list li.rank-1 .rank { color: #b45309; font-weight: 600; }
+.leaderboard-list li.rank-2 .rank { color: #64748b; font-weight: 600; }
+.leaderboard-list li.rank-3 .rank { color: #92400e; font-weight: 600; }
+
+.username-modal-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 23, 42, 0.6);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+  padding: 20px;
+}
+
+.username-modal-overlay.hidden {
+  display: none;
+}
+
+.username-modal {
+  background: #fff;
+  border-radius: 16px;
+  box-shadow: 0 20px 60px rgba(0,0,0,0.2);
+  padding: 24px;
+  max-width: 360px;
+  width: 100%;
+}
+
+.username-modal h3 {
+  margin: 0 0 8px;
+  font-size: 1.25rem;
+  color: #0f172a;
+}
+
+.username-hint {
+  margin: 0 0 16px;
+  font-size: 0.9rem;
+  color: #64748b;
+}
+
+#username-form {
+  display: flex;
+  gap: 10px;
+}
+
+#username-form input {
+  flex: 1;
+  padding: 10px 14px;
+  border: 1px solid #e2e8f0;
+  border-radius: 8px;
+  font-size: 1rem;
+}
+
+#username-form input:focus {
+  outline: none;
+  border-color: #2563eb;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, 0.2);
+}
+
+#username-form button {
+  padding: 10px 20px;
+  background: #2563eb;
+  color: #fff;
+  border: 0;
+  border-radius: 8px;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+#username-form button:hover {
+  background: #1d4ed8;
+}
+
+.username-skip {
+  margin: 12px 0 0;
+  text-align: center;
+}
+
+.username-skip button {
+  background: none;
+  border: none;
+  color: #64748b;
+  cursor: pointer;
+  font-size: 0.9rem;
+  padding: 0;
+}
+
+.username-skip button:hover {
+  color: #2563eb;
+}
+
+.username-bar {
+  text-align: center;
+  margin-bottom: 12px;
+  font-size: 0.9rem;
+  color: #64748b;
+}
+
+.username-bar strong {
+  color: #0f172a;
+}
+
+.username-change-btn {
+  margin-left: 8px;
+  padding: 4px 10px;
+  font-size: 0.8rem;
+  background: transparent;
+  color: #2563eb;
+  border: 1px solid #2563eb;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.username-change-btn:hover {
+  background: #eff6ff;
+}
+
+@media (max-width: 480px) {
+  .leaderboard-cols {
+    grid-template-columns: 1fr;
+  }
+}
+
 .offline .runner-container {
   height: 150px;
   max-width: 600px;
@@ -2659,9 +2972,46 @@ html[subframe] body {
    }(document, 'script', 'facebook-jssdk'));
 </script>
 <div id="main-frame-error" class="interstitial-wrapper" jstcache="0">
-    <div class="onlyforchrome" style="font-size: 30px;text-align: center;font-family: Helvetica;">Running Siva-Dino</div>
-    <div class="onlyforchrome" style="margin-top:5px;text-align:center;color:#8a8a8a;margin-bottom:80px; font-size:.8em;line-height:1.2em;font-family: Georgia;"><a href="https://www.instagram.com/agnivesh_kp/" target="_blank"><strong>T-Rex Dino game</strong></a> from Google Chrome offline mode made by <a href="https://www.instagram.com/agnivesh_kp/" target="_blank"><strong>@imabirb</strong></a>.<br/> Press "Space" to jump your Dino and start the game.</div>
+    <div class="onlyforchrome game-title">Running Siva-Dino</div>
+    <div class="onlyforchrome game-description"><a href="https://www.instagram.com/agnivesh_kp/" target="_blank">T-Rex Dino game</a> from Google Chrome offline mode made by <a href="https://www.instagram.com/agnivesh_kp/" target="_blank">@imabirb</a>. Press <kbd>Space</kbd> to jump and start the game.</div>
+    <div class="onlyforchrome username-bar" id="username-bar" style="display:none;">
+      <span>Playing as: <strong id="current-username"></strong></span>
+      <button type="button" class="username-change-btn" id="username-change-btn">Change</button>
+    </div>
+    <div class="onlyforchrome username-modal-overlay" id="username-modal-overlay">
+      <div class="username-modal">
+        <h3>Enter your username</h3>
+        <p class="username-hint">Your name will appear on the global leaderboard when you score.</p>
+        <form id="username-form">
+          <input type="text" id="username-input" maxlength="20" placeholder="Username" autocomplete="username" />
+          <button type="submit">Play</button>
+        </form>
+        <p class="username-skip"><button type="button" id="username-skip-btn">Play as Guest</button></p>
+      </div>
+    </div>
 	<div id="main-frame-notchrome" style="display:none; margin-top:50px;">Sorry, this game only runs on the Google Chrome! You can download it free <a href="https://www.google.com/chrome">here</a></div>
+    <div class="game-card onlyforchrome" id="runner-mount"></div>
+
+    <div class="leaderboard onlyforchrome" id="leaderboard">
+      <div class="leaderboard-header">
+        <h2 class="leaderboard-title">Global Leaderboard</h2>
+      </div> 
+      <div class="leaderboard-cols">
+        <div class="leaderboard-col">
+          <h3>Daily</h3>
+          <ol class="leaderboard-list" id="leaderboard-daily"></ol>
+        </div>
+        <div class="leaderboard-col">
+          <h3>Weekly</h3>
+          <ol class="leaderboard-list" id="leaderboard-weekly"></ol>
+        </div>
+        <div class="leaderboard-col">
+          <h3>All Time</h3>
+          <ol class="leaderboard-list" id="leaderboard-alltime"></ol>
+        </div>
+      </div>
+    </div>
+
     <div id="offline-resources" jstcache="0">
     <div id="offline-resources-1x" jstcache="0">
       <img id="1x-obstacle-large" src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAJYAAAAyCAMAAACJUtIoAAAACVBMVEX////39/dTU1OabbyfAAAAAXRSTlMAQObYZgAAAXhJREFUeF7t2NGqAjEMANGM///RlwvaYQndULuFPJgHUYaEI6IPhgNAOA8HZ+3U6384F5y1U6YzAZTWG+dZamnFEstBFtCKJZSHWMADLJ18z+JqpQeLdKoDC8siC5iFCQs4znIxB5B1t6F3lQWkL4N0JsF+u6GXJdbI+FKW+yWr3lhgCZ2VSag3Nlk/FnRkIRbasLCO0oulikMsvmGpeiGLZ1jOMgtIP5bODivYYUXEIVbwFCt4khVssRgsgidZwQaLd2A8m7MYLGTl4KeQQs2y4kMAMGGlmQViDIb5O6xZnnLD485dIBzqDSE1yyFdL4Iqu4XJqUUWl/NVAFSZq1P6a5aqbAUM2epQbBioWflUBABiUyhYyZoCBev8XyMAObDNOhOAfiyxmHU0YNlldGAphGjFCjA3YkUn1o/1Y3EkZFZ5isCC6NUgwDBn1RuXH96doNfAhDXfsIyJ2AnolcCVhay0kcYbW0HvCO8OwIcJ3GzkORpkFuUP/1Ec8FW1qJkAAAAASUVORK5CYII=" jstcache="0">
@@ -2689,8 +3039,156 @@ html[subframe] body {
   </div>
 
   <script type="text/javascript">
+    (function() {
+      var STORAGE_KEY = 'sivadino_leaderboard';
+      var USERNAME_KEY = 'sivadino_username';
+      function getUsername() {
+        try {
+          var u = (localStorage.getItem(USERNAME_KEY) || '').trim();
+          return u.length ? u : 'Guest';
+        } catch (e) { return 'Guest'; }
+      }
+      function setUsername(name) {
+        try {
+          var u = (name || '').trim().slice(0, 20);
+          localStorage.setItem(USERNAME_KEY, u.length ? u : '');
+          return u.length ? u : null;
+        } catch (e) { return null; }
+      }
+      var COEFFICIENT = 0.025;
+      function loadScores() {
+        try {
+          var raw = localStorage.getItem(STORAGE_KEY);
+          var list = raw ? JSON.parse(raw) : [];
+          var migrated = false;
+          list = list.map(function(e) {
+            if (e.score > 1000) {
+              migrated = true;
+              return { score: Math.round(e.score * COEFFICIENT), ts: e.ts, username: e.username };
+            }
+            return e;
+          });
+          if (migrated) saveScores(list);
+          return list;
+        } catch (e) { return []; }
+      }
+      function saveScores(arr) {
+        try { localStorage.setItem(STORAGE_KEY, JSON.stringify(arr)); } catch (e) {}
+      }
+      function getTop5(filter) {
+        var now = Date.now();
+        var dayStart = new Date();
+        dayStart.setHours(0, 0, 0, 0);
+        var dayStartTs = dayStart.getTime();
+        var weekAgo = now - 7 * 24 * 60 * 60 * 1000;
+        var list = loadScores();
+        var filtered = list.filter(function (e) {
+          if (filter === 'daily') return e.ts >= dayStartTs;
+          if (filter === 'weekly') return e.ts >= weekAgo;
+          return true;
+        });
+        filtered.sort(function (a, b) { return b.score - a.score; });
+        return filtered.slice(0, 5);
+      }
+      function renderList(id, items) {
+        var el = document.getElementById(id);
+        if (!el) return;
+        el.innerHTML = '';
+        if (items.length === 0) {
+          var li = document.createElement('li');
+          li.className = 'empty';
+          li.textContent = 'No scores yet';
+          el.appendChild(li);
+          return;
+        }
+        items.forEach(function (item, i) {
+          var li = document.createElement('li');
+          if (i < 3) li.className = 'rank-' + (i + 1);
+          var rank = document.createElement('span');
+          rank.className = 'rank';
+          rank.textContent = (i + 1) + '.';
+          var name = document.createElement('span');
+          name.className = 'name';
+          name.textContent = (item.username && item.username.trim()) ? item.username.trim() : 'Guest';
+          var score = document.createElement('span');
+          score.className = 'score';
+          score.textContent = item.score;
+          li.appendChild(rank);
+          li.appendChild(name);
+          li.appendChild(score);
+          el.appendChild(li);
+        });
+      }
+      function refreshLeaderboard() {
+        renderList('leaderboard-daily', getTop5('daily'));
+        renderList('leaderboard-weekly', getTop5('weekly'));
+        renderList('leaderboard-alltime', getTop5('all'));
+      }
+      window.submitLeaderboardScore = function (score) {
+        var list = loadScores();
+        list.push({ score: score, ts: Date.now(), username: getUsername() });
+        saveScores(list);
+        refreshLeaderboard();
+      };
+      function showUsernameUI() {
+        var bar = document.getElementById('username-bar');
+        var current = document.getElementById('current-username');
+        if (bar && current) {
+          var u = getUsername();
+          if (u && u !== 'Guest') {
+            current.textContent = u;
+            bar.style.display = 'block';
+          } else {
+            bar.style.display = 'none';
+          }
+        }
+      }
+      function showModal() {
+        var overlay = document.getElementById('username-modal-overlay');
+        var input = document.getElementById('username-input');
+        if (overlay) overlay.classList.remove('hidden');
+        if (input) { input.value = getUsername() !== 'Guest' ? getUsername() : ''; input.focus(); }
+      }
+      function hideModal() {
+        var overlay = document.getElementById('username-modal-overlay');
+        if (overlay) overlay.classList.add('hidden');
+      }
+      if (navigator.userAgent.toLowerCase().indexOf('chrome') > -1) {
+        refreshLeaderboard();
+        var form = document.getElementById('username-form');
+        var input = document.getElementById('username-input');
+        if (form && input) {
+          form.addEventListener('submit', function(e) {
+            e.preventDefault();
+            var name = (input.value || '').trim().slice(0, 20);
+            setUsername(name);
+            hideModal();
+            showUsernameUI();
+            refreshLeaderboard();
+          });
+        }
+        document.getElementById('username-change-btn').addEventListener('click', showModal);
+        var skipBtn = document.getElementById('username-skip-btn');
+        if (skipBtn) skipBtn.addEventListener('click', function() { setUsername(''); hideModal(); showUsernameUI(); });
+
+        refreshLeaderboard();
+        if (!getUsername() || getUsername() === 'Guest') {
+          showModal();
+        } else {
+          showUsernameUI();
+        }
+      }
+    })();
+  </script>
+  <script type="text/javascript">
     if (navigator.userAgent.toLowerCase().indexOf('chrome') > -1) {
-      new Runner('.interstitial-wrapper');
+      new Runner('#runner-mount');
+      document.addEventListener('keydown', function(e) {
+        if (e.keyCode === 32 || e.keyCode === 40) {
+          var tag = (e.target && e.target.tagName) ? e.target.tagName.toLowerCase() : '';
+          if (tag !== 'input' && tag !== 'textarea' && tag !== 'select') e.preventDefault();
+        }
+      }, true);
     } else {
       document.getElementById("main-frame-notchrome").style.display="";
 	}
@@ -2708,6 +3206,10 @@ html[subframe] body {
 			<td style="padding-left:15px;"><div class="g-plusone" data-size="medium" data-href="https://www.instagram.com/agnivesh_kp/"></div></td>
 		  </tr></table>
     </div>
+  </div>
+
+  <div class="contact-footer" style="text-align:center; margin-top:18px; font-size:0.95rem; color:#0f172a;">
+    If you have any suggestions or ideas message me on discord Username: Farsticks_69 or on instagram <a href="https://www.instagram.com/agnivesh_kp/" target="_blank">@imabirb</a>
   </div>
 
     <script type="text/javascript">
